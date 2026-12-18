@@ -375,7 +375,7 @@ footer{border-top:1px solid var(--line);padding:34px 0;color:var(--faint);font-s
 
           <div class="preview-col">
             <div class="phone" id="phoneFrame">
-              <video id="previewVideo" playsinline preload="metadata"></video>
+              <video id="previewVideo" playsinline preload="auto" crossorigin="anonymous"></video>
               <div class="empty" id="previewEmpty">
                 <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#ff2e4d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z" fill="#ff2e4d" stroke="none"/></svg>
                 <div>Video upload karte hi<br>9:16 preview yaha dikhega</div>
@@ -839,7 +839,14 @@ function loadFile(file){
   if(state.objectUrl)URL.revokeObjectURL(state.objectUrl);
   state.file=file;state.objectUrl=URL.createObjectURL(file);state.clips=[];state.energy=null;state.activeClip=-1;
   $("clipsArea").hidden=true;
-  video.src=state.objectUrl;video.load();
+  video.preload="auto";video.src=state.objectUrl;video.load();
+  clearTimeout(state._loadTimer);
+  state._loadTimer=setTimeout(function(){
+    if(state.file===file&&!state.duration){
+      setStatus("Video load slow hai — play button dabao ya chhoti MP4 (H.264) file try karo. Manual clip bhi bana sakte ho.","err");
+      $("fileMeta").textContent=fmtBytes(file.size)+" · load slow, play dabao";
+    }
+  },15000);
   $("previewEmpty").style.display="none";
   $("fileName").textContent=file.name;
   $("fileMeta").textContent=fmtBytes(file.size)+" · loading…";
@@ -855,11 +862,16 @@ $("removeFile").addEventListener("click",function(){
   fileInput.value="";drawWave();updateTimeLabel();
   setStatus("Video hata di. Nayi video upload karo.");
 });
-video.addEventListener("loadedmetadata",function(){
-  state.duration=video.duration||0;
+function onVideoReady(){
+  if(video.duration&&isFinite(video.duration))state.duration=video.duration;
+  clearTimeout(state._loadTimer);
   if(state.file)$("fileMeta").textContent=fmtBytes(state.file.size)+" · "+fmt(state.duration)+" · "+video.videoWidth+"×"+video.videoHeight;
   updateTimeLabel();drawWave();
-});
+  if(video.currentTime===0&&state.duration>0.2){try{video.currentTime=0.1}catch(e){}}
+}
+video.addEventListener("loadedmetadata",onVideoReady);
+video.addEventListener("durationchange",onVideoReady);
+video.addEventListener("canplay",onVideoReady);
 video.addEventListener("error",function(){if(state.file)setStatus("Video browser me play nahi ho rahi. MP4 (H.264) format try karo.","err")});
 
 /* ---------- player ---------- */
@@ -949,12 +961,17 @@ wave.addEventListener("click",function(e){
 });
 
 /* ---------- analysis ---------- */
+function withTimeout(promise,ms,label){
+  return Promise.race([promise,new Promise(function(_,reject){setTimeout(function(){reject(new Error(label||"timeout"))},ms)})]);
+}
 function analyzeAudio(file){
-  return file.arrayBuffer().then(function(buf){
+  if(file.size>120*1048576)return Promise.reject(new Error("file-too-large-for-analysis"));
+  return withTimeout(file.arrayBuffer(),15000,"read-timeout").then(function(buf){
     var AC=window.AudioContext||window.webkitAudioContext;
     if(!AC)throw new Error("no-audio-context");
-    var ctx=state.audioCtx||new AC();
-    return ctx.decodeAudioData(buf.slice(0)).then(function(audio){
+    var ctx=state.audioCtx||new AC();state.audioCtx=ctx;
+    if(ctx.state==="suspended")ctx.resume();
+    return withTimeout(ctx.decodeAudioData(buf.slice(0)),25000,"decode-timeout").then(function(audio){
       var ch=audio.getChannelData(0),sr=audio.sampleRate,step=0.5,win=Math.floor(sr*step),out=[];
       var ch2=audio.numberOfChannels>1?audio.getChannelData(1):null;
       for(var i=0;i<ch.length;i+=win){
@@ -1123,15 +1140,17 @@ function drawFrame(ctx,W,H){
   }
 }
 function exportClip(i,btn){
-  var clip=state.clips[i];if(!clip||state.exporting)return Promise.resolve();
+  var clip=state.clips[i];if(!clip||state.exporting)return Promise.resolve(false);
   var mime=pickMime();
-  if(mime===null){toast("Is browser me video export support nahi hai — Chrome try karo");return Promise.resolve()}
+  if(mime===null){setStatus("Is browser me video export support nahi hai — Chrome/Edge try karo.","err");toast("Export support nahi hai — Chrome try karo");return Promise.resolve(false)}
+  if(!video.videoWidth){setStatus("Video abhi ready nahi hai — play dabakar ek frame load karo, fir export dabao.","err");return Promise.resolve(false)}
   state.exporting=true;state.activeClip=i;renderClips();
   var size=exportSize(),canvas=document.createElement("canvas");
   canvas.width=size.w;canvas.height=size.h;
   var ctx=canvas.getContext("2d");
   var stream=canvas.captureStream(30);
   var vTrack=stream.getVideoTracks()[0];if(vTrack){try{vTrack.contentHint="detail"}catch(err){}}
+  var audioOk=false;
   try{
     var AC=window.AudioContext||window.webkitAudioContext;
     if(AC){
@@ -1143,52 +1162,90 @@ function exportClip(i,btn){
         state.mediaSource.connect(state.audioCtx.destination);
         state.mediaSource.connect(state.streamDest);
       }
-      state.streamDest.stream.getAudioTracks().forEach(function(t){stream.addTrack(t)});
+      state.streamDest.stream.getAudioTracks().forEach(function(t){stream.addTrack(t);audioOk=true});
     }
-  }catch(err){/* video-only export */}
+  }catch(err){audioOk=false}
   var rec=null,recOpts=[{mimeType:mime,videoBitsPerSecond:exportBitrate(size),audioBitsPerSecond:192000},{mimeType:mime,videoBitsPerSecond:12000000,audioBitsPerSecond:192000},{mimeType:mime,videoBitsPerSecond:8000000}];
   for(var ri=0;ri<recOpts.length&&!rec;ri++){try{rec=new MediaRecorder(stream,mime?recOpts[ri]:undefined)}catch(err){rec=null}}
-  if(!rec)rec=new MediaRecorder(stream);
+  if(!rec){try{rec=new MediaRecorder(stream)}catch(err){rec=null}}
+  if(!rec){state.exporting=false;setStatus("Recorder start nahi hua — browser update karke ya Chrome me retry karo.","err");return Promise.resolve(false)}
   var chunks=[];rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data)};
   var origBtn=btn?btn.textContent:"";
-  if(btn){btn.disabled=true}
+  if(btn)btn.disabled=true;
   setProgress(0);
   setStatus("Clip "+(i+1)+" "+size.w+"×"+size.h+" Full HD me record ho raha hai ("+fmt(clip.start)+" → "+fmt(clip.end)+")… tab band mat karna.");
+  drawFrame(ctx,size.w,size.h);
   return new Promise(function(resolve){
-    rec.onstop=function(){
-      var type=rec.mimeType||mime||"video/webm";
-      var ext=type.indexOf("mp4")>-1?"mp4":"webm";
-      downloadBlob(new Blob(chunks,{type:type}),"aadilclip-"+(i+1)+"-"+size.w+"x"+size.h+"-"+fmt(clip.start).replace(":","m")+"s."+ext);
+    var done=false,loopTimer=null,stallTimer=null,hardTimer=null,lastTime=-1,lastAdvance=Date.now();
+    function cleanup(){
+      if(loopTimer)clearInterval(loopTimer);
+      if(stallTimer)clearInterval(stallTimer);
+      if(hardTimer)clearTimeout(hardTimer);
+      try{video.pause()}catch(e){}
       state.exporting=false;setProgress(null);
       if(btn){btn.disabled=false;btn.textContent=origBtn}
-      setStatus("Clip "+(i+1)+" download ho gaya ✓ "+size.w+"×"+size.h+" quality — Reels/Shorts par upload kar do.","ok");
+    }
+    function fail(msg){
+      if(done)return;done=true;
+      try{if(rec.state!=="inactive")rec.stop()}catch(e){}
+      cleanup();
+      setStatus(msg+" Dobara export dabao — retry ho jayega.","err");
+      toast("Export ruk gaya, retry karo");
+      resolve(false);
+    }
+    rec.onerror=function(){fail("Recording error aa gaya.")};
+    rec.onstop=function(){
+      if(done)return;done=true;cleanup();
+      var blob=new Blob(chunks,{type:rec.mimeType||mime||"video/webm"});
+      if(!blob.size){setStatus("Export file khaali bani — play dabakar video chala kar fir export retry karo.","err");resolve(false);return}
+      var type=blob.type,ext=type.indexOf("mp4")>-1?"mp4":"webm";
+      downloadBlob(blob,"aadilclip-"+(i+1)+"-"+size.w+"x"+size.h+"-"+fmt(clip.start).replace(":","m")+"s."+ext);
+      setStatus("Clip "+(i+1)+" download ho gaya ✓ "+size.w+"×"+size.h+" · "+fmtBytes(blob.size)+(audioOk?" · sound ke saath":" · bina sound")+" — Reels/Shorts par upload kar do.","ok");
       toast("Clip "+(i+1)+" download ho gaya ✓");
       if(window.__backend)window.__backend.track("clip_export",{aspect:state.aspect,size:size.w+"x"+size.h});
-      resolve();
+      resolve(true);
     };
-    var started=false;
-    function begin(){
-      if(started)return;started=true;
-      video.currentTime=clip.start;
-      var onSeeked=function(){
-        video.removeEventListener("seeked",onSeeked);
-        rec.start(250);
-        state.playUntil=null;
-        video.play();
-        (function loop(){
-          drawFrame(ctx,size.w,size.h);
-          var p=(video.currentTime-clip.start)/Math.max(0.1,clip.end-clip.start);
-          setProgress(p*100);
-          if(btn)btn.textContent="⏺ "+Math.min(100,Math.round(p*100))+"%";
-          if(video.currentTime>=clip.end-0.05||video.ended){video.pause();if(rec.state!=="inactive")rec.stop();return}
-          requestAnimationFrame(loop);
-        })();
-      };
-      video.addEventListener("seeked",onSeeked);
-      /* safety: if seeked never fires */
-      setTimeout(function(){if(rec.state==="inactive"&&video.readyState>=2)onSeeked()},1200);
+    function startRecording(){
+      if(done)return;
+      try{rec.start(250)}catch(e){fail("Recorder start nahi hua.");return}
+      state.playUntil=null;
+      var playPromise;
+      try{playPromise=video.play()}catch(e){playPromise=null}
+      if(playPromise&&playPromise.catch){
+        playPromise.catch(function(){
+          if(state.audioCtx&&state.audioCtx.state==="suspended")state.audioCtx.resume();
+          video.play().catch(function(){
+            video.muted=true;
+            video.play().catch(function(){fail("Video play nahi ho rahi, isliye record ruk gaya.")});
+          });
+        });
+      }
+      lastTime=video.currentTime;lastAdvance=Date.now();
+      loopTimer=setInterval(function(){
+        if(done)return;
+        drawFrame(ctx,size.w,size.h);
+        var p=(video.currentTime-clip.start)/Math.max(0.1,clip.end-clip.start);
+        setProgress(p*100);
+        if(btn)btn.textContent="⏺ "+Math.min(100,Math.max(0,Math.round(p*100)))+"%";
+        if(video.currentTime>=clip.end-0.05||video.ended){
+          if(loopTimer)clearInterval(loopTimer);
+          try{video.pause()}catch(e){}
+          try{if(rec.state!=="inactive")rec.stop()}catch(e){fail("Recording band nahi hui.")}
+        }
+      },33);
+      stallTimer=setInterval(function(){
+        if(done)return;
+        if(Math.abs(video.currentTime-lastTime)>0.05){lastTime=video.currentTime;lastAdvance=Date.now()}
+        else if(Date.now()-lastAdvance>6000){fail("Video atak gayi (6 second se aage nahi badhi).")}
+      },1000);
+      hardTimer=setTimeout(function(){fail("Export time limit se zyada le raha tha, rok diya.")},Math.max(20000,(clip.end-clip.start)*1000+20000));
     }
-    begin();
+    var seekDone=false;
+    function afterSeek(){if(seekDone||done)return;seekDone=true;video.removeEventListener("seeked",afterSeek);startRecording()}
+    video.addEventListener("seeked",afterSeek);
+    try{video.currentTime=clip.start}catch(e){}
+    setTimeout(afterSeek,2500);
+    if(Math.abs(video.currentTime-clip.start)<0.05&&video.readyState>=2)setTimeout(afterSeek,300);
   });
 }
 $("downloadAllBtn").addEventListener("click",function(){
