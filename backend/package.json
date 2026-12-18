@@ -1,0 +1,1 @@
+{"dependencies":{"pg":"^8.13.0"},"description":"AadilClips AI Studio backend + admin panel","engines":{"node":">=18"},"main":"server.js","name":"aadilclips-backend","private":true,"scripts":{"start":"node server.js","test":"node test/smoke.js"},"version":"1.0.0"}

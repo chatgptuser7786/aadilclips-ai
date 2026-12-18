@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: aadilclips-backend
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD_HASH
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        value: https://muse.ai
+      - key: DATABASE_URL
+        sync: false
+# Persistent data: create a Render Postgres database and set DATABASE_URL above.
+# Without DATABASE_URL the app uses local JSON fallback, which can reset on Render redeploy/restart.
