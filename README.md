@@ -41,3 +41,12 @@ A real public release needs a server with FFmpeg and enough CPU/disk, persistent
 - Caption text is **manual static overlay**, not automatic subtitles, karaoke timing, or actual distinct animated style engines. Several presets differ only by color or background in this MVP.
 - FFmpeg must be compiled with `drawtext` and `libfreetype`; configure `CAPTION_FONT_FILE` to an installed TrueType font.
 - Higher output resolution does not restore detail absent in the input. Longer jobs require CPU/disk.
+
+
+## Open source
+
+This project is open source and is licensed under the [MIT License](LICENSE). See the `LICENSE` file for the full license text.
+
+Contributions are welcome. Please open an issue or submit a pull request with a clear description of your change.
+
+Keep secrets in environment variables (for example, in a local `.env` file that is not committed). Never commit API keys, passwords, session secrets, or other credentials to the repository.
