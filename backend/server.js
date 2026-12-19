@@ -21,7 +21,7 @@ const DEFAULT_CONTENT = {
   announcement: '',
   instagramUrl: 'https://www.instagram.com/earnwaadil',
   instagramHandle: '@earnwaadil',
-  museReferralCode: 'NLP357',
+  
   museReferralLink: 'https://muse.ai',
   faq: [
     { q: 'Clip export quality kitni hai?', a: '9:16 clips 1080x1920 Full HD me export hote hain.' },
@@ -174,10 +174,10 @@ function readBody(req){
 function cleanStr(v,max=500){ return typeof v==='string'?v.trim().slice(0,max):''; }
 function sanitizeContent(input,current){
   const c=structuredClone(current||DEFAULT_CONTENT);
-  for(const k of ['siteName','headline','subheadline','announcement','instagramUrl','instagramHandle','museReferralCode','museReferralLink']){
+  for(const k of ['siteName','headline','subheadline','announcement','instagramUrl','instagramHandle','museReferralLink']){
     if(typeof input[k]==='string') c[k]=cleanStr(input[k], k==='subheadline'?1000:500);
   }
-  if(Array.isArray(input.faq)) c.faq=input.faq.slice(0,30).map(x=>({q:cleanStr(x.q,300),a:cleanStr(x.a,1000)})).filter(x=>x.q&&x.a);
+  delete c.museReferralCode; if(Array.isArray(input.faq)) c.faq=input.faq.slice(0,30).map(x=>({q:cleanStr(x.q,300),a:cleanStr(x.a,1000)})).filter(x=>x.q&&x.a);
   if(Array.isArray(input.campaigns)) c.campaigns=input.campaigns.slice(0,30).map(x=>({
     id:cleanStr(x.id,80)||cleanStr(x.name,80).toLowerCase().replace(/[^a-z0-9]+/g,'-'),
     name:cleanStr(x.name,120),
@@ -197,7 +197,7 @@ async function handler(req,res){
     if(p==='/health'&&req.method==='GET'){ send(req,res,200,{ok:true,service:'aadilclips-backend',storage:store.mode,time:nowIso()}); return; }
     if(p==='/'&&req.method==='GET'){ send(req,res,200,landingHtml(),'text/html'); return; }
     if(p==='/admin'&&req.method==='GET'){ send(req,res,200,adminHtml(),'text/html'); return; }
-    if(p==='/api/public/content'&&req.method==='GET'){ send(req,res,200,{ok:true,content:await store.getContent()}); return; }
+    if(p==='/api/public/content'&&req.method==='GET'){ const content=await store.getContent(); delete content.museReferralCode; send(req,res,200,{ok:true,content}); return; }
     if(p==='/api/track'&&req.method==='POST'){
       if(!rateLimit(req,'track',120,60000)){ send(req,res,429,{ok:false,error:'rate limited'}); return; }
       const b=await readBody(req);
@@ -236,7 +236,7 @@ async function handler(req,res){
       }
       if(p==='/api/admin/stats'&&req.method==='GET'){ send(req,res,200,{ok:true,stats:await store.stats()}); return; }
       if(p==='/api/admin/leads'&&req.method==='GET'){ send(req,res,200,{ok:true,leads:await store.getLeads(200)}); return; }
-      if(p==='/api/admin/content'&&req.method==='GET'){ send(req,res,200,{ok:true,content:await store.getContent()}); return; }
+      if(p==='/api/admin/content'&&req.method==='GET'){ const content=await store.getContent(); delete content.museReferralCode; send(req,res,200,{ok:true,content}); return; }
       if(p==='/api/admin/content'&&req.method==='PUT'){
         if(req.headers['x-csrf-token']!==csrfFor(session)){ send(req,res,403,{ok:false,error:'csrf token missing/invalid'}); return; }
         const b=await readBody(req);

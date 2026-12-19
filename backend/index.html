@@ -231,7 +231,6 @@ footer{border-top:1px solid var(--line);padding:34px 0;color:var(--faint);font-s
 .announcement a{text-decoration:underline}
 .muse-box{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:22px;background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:16px 18px;max-width:560px}
 .muse-box .lbl{font-weight:700;font-size:15px}
-.muse-box .code{font-family:"IBM Plex Mono",ui-monospace,monospace;font-weight:600;background:#0a0a0e;border:1px dashed var(--red);color:#ff8fa3;border-radius:10px;padding:8px 14px;letter-spacing:.08em}
 .toast{position:fixed;left:50%;bottom:calc(22px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translate(-50%,80px);background:#1c1c24;border:1px solid var(--line2);color:#fff;font-weight:700;font-size:14.5px;padding:13px 20px;border-radius:13px;z-index:100;opacity:0;transition:all .25s;box-shadow:0 18px 40px rgba(0,0,0,.5);max-width:92vw;text-align:center;pointer-events:none}
 .toast.show{transform:translate(-50%,0);opacity:1}
 @media(max-width:640px){section{padding:46px 0}.studio-shell{padding:18px;border-radius:20px}.card{padding:22px}.hero{padding:52px 0 36px}}
@@ -672,8 +671,8 @@ body.menu-open{overflow:hidden}
           </div>
           <div class="muse-box">
             <span class="lbl">Muse AI try karna hai?</span>
-            <span class="code" id="museCode">NLP357</span>
-            <button class="copy-btn" type="button" id="museCopyBtn">Code copy karo</button>
+            
+            
             <a class="btn btn-sm" id="museLink" href="https://muse.ai" target="_blank" rel="noopener">muse.ai ↗</a>
           </div>
         </div>
@@ -805,7 +804,7 @@ function applyContent(c){
     var handle=c.instagramHandle.trim();if(handle.charAt(0)!=="@")handle="@"+handle;
     document.querySelectorAll("[data-ig-handle]").forEach(function(el){el.textContent=handle});
   }
-  if(typeof c.museReferralCode==="string"&&c.museReferralCode.trim()&&$("museCode"))$("museCode").textContent=c.museReferralCode.trim();
+  
   if(isHttps(c.museReferralLink)&&$("museLink"))$("museLink").href=c.museReferralLink;
   if(Array.isArray(c.faq)&&c.faq.length&&$("faqList")){
     var items=c.faq.filter(function(f){return f&&typeof f.q==="string"&&f.q.trim()&&typeof f.a==="string"&&f.a.trim()});
@@ -830,12 +829,6 @@ function loadContent(){
     .catch(function(){/* backend down hai to page ka apna content hi chalega */})
     .then(function(){if(timer)clearTimeout(timer)});
 }
-var copyBtn=$("museCopyBtn");
-if(copyBtn)copyBtn.addEventListener("click",function(){
-  var code=$("museCode")?$("museCode").textContent.trim():"";
-  if(code&&window.__studio)window.__studio.copyText(code,"Muse code copy ho gaya ✓");
-  track("tool_use",{tool:"muse_code_copy"});
-});
 track("page_view",{});
 loadContent();
 })();
