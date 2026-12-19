@@ -129,7 +129,12 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 .seg button.on small{color:#ff8fa3;opacity:1}
 .clips-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:36px 0 16px;flex-wrap:wrap}
 .clips-head h3{font-size:22px;font-weight:900;letter-spacing:-.02em}
+#clipsArea{display:block;scroll-margin-top:84px}
+#clipsArea[hidden]{display:none!important}
 .clips-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.clip-thumb{width:100%;aspect-ratio:9/16;max-height:300px;object-fit:cover;border-radius:12px;background:#000;display:block}
+.clip-card.flash{animation:clipFlash 1.2s ease}
+@keyframes clipFlash{0%{box-shadow:0 0 0 3px var(--red)}100%{box-shadow:0 0 0 1px var(--red)}}
 .clip-card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:12px}
 .clip-card.active{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}
 .clip-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -876,7 +881,7 @@ function loadFile(file){
   if(!file.type||file.type.indexOf("video")!==0){setStatus("Ye video file nahi lag rahi. MP4/WebM/MOV choose karo.","err");return}
   if(state.objectUrl)URL.revokeObjectURL(state.objectUrl);
   state.file=file;state.objectUrl=URL.createObjectURL(file);state.clips=[];state.energy=null;state.activeClip=-1;state.duration=0;state.audioDuration=0;state.analysisPromise=null;state.analysisFile=null;state.durationProbe=null;state._exportRetry=false;video.muted=true;
-  $("clipsArea").hidden=true;
+  $("clipsArea").hidden=true;$("clipsArea").style.display="none";
   video.preload="auto";video.src=state.objectUrl;video.load();
   clearTimeout(state._loadTimer);
   state._loadTimer=setTimeout(function(){
@@ -900,7 +905,7 @@ $("removeFile").addEventListener("click",function(){
   state.file=null;state.clips=[];state.energy=null;state.duration=0;state.audioDuration=0;state.analysisPromise=null;state.analysisFile=null;state.durationProbe=null;clearTimeout(state._loadTimer);
   if(state.objectUrl)URL.revokeObjectURL(state.objectUrl);state.objectUrl=null;
   video.removeAttribute("src");video.load();
-  $("fileInfo").classList.remove("show");$("clipsArea").hidden=true;$("previewEmpty").style.display="flex";
+  $("fileInfo").classList.remove("show");$("clipsArea").hidden=true;$("clipsArea").style.display="none";$("previewEmpty").style.display="flex";
   fileInput.value="";drawWave();updateTimeLabel();
   setStatus("Video hata di. Nayi video upload karo.");
 });
@@ -1119,9 +1124,9 @@ $("generateBtn").addEventListener("click",async function(){
     state.activeClip=state.clips.length?0:-1;
     renderClips();drawWave();
     setProgress(100);setTimeout(function(){setProgress(null)},600);
-    setStatus(state.clips.length+" clips ready hain! "+note,"ok");
+    setStatus(state.clips.length+" clips ready hain — neeche dikh rahe hain, Play ya Download dabao! "+note,"ok");
     btn.disabled=false;btn.textContent="Generate clips →";
-    $("clipsArea").scrollIntoView({behavior:"smooth",block:"nearest"});
+    showClipsArea();
   };
   if(state.mode==="even"){finish(state.energy,"Even split kar diya.");return}
   analyzeAudio(state.file).then(function(energy){
@@ -1135,9 +1140,19 @@ $("generateBtn").addEventListener("click",async function(){
 });
 
 /* ---------- clips UI ---------- */
+function showClipsArea(){
+  var area=$("clipsArea");
+  area.hidden=false;area.removeAttribute("hidden");area.style.display="block";
+  requestAnimationFrame(function(){
+    area.scrollIntoView({behavior:"smooth",block:"start"});
+    setTimeout(function(){area.scrollIntoView({behavior:"smooth",block:"start"})},350);
+  });
+}
 function renderClips(){
   var grid=$("clipsGrid");grid.innerHTML="";
-  $("clipsArea").hidden=state.clips.length===0;
+  var area=$("clipsArea");
+  if(state.clips.length){area.hidden=false;area.removeAttribute("hidden");area.style.display="block"}
+  else{area.hidden=true;area.style.display="none"}
   $("clipsCountLabel").textContent=state.clips.length?"("+state.clips.length+")":"";
   state.clips.forEach(function(clip,i){
     var card=document.createElement("div");card.className="clip-card"+(i===state.activeClip?" active":"");
@@ -1145,7 +1160,8 @@ function renderClips(){
     var scoreHtml=clip.score!==null&&clip.score!==undefined
       ?'<span class="score'+(clip.score>=85?" hot":"")+'">⚡ '+clip.score+'/100</span>'
       :'<span class="score">Manual</span>';
-    card.innerHTML='<div class="clip-top"><span class="clip-num">Clip '+(i+1)+'</span>'+scoreHtml+'</div>'
+    var thumbHtml=state.objectUrl?'<video class="clip-thumb" muted playsinline preload="metadata" src="'+state.objectUrl+'#t='+Math.max(0.1,clip.start+0.1)+'"></video>':"";
+    card.innerHTML=thumbHtml+'<div class="clip-top"><span class="clip-num">Clip '+(i+1)+'</span>'+scoreHtml+'</div>'
       +'<div class="clip-times mono"><b>'+fmt(clip.start)+'</b> → <b>'+fmt(clip.end)+'</b> · '+Math.round(clip.end-clip.start)+'s</div>'
       +(clip.score?'<div class="score-bar"><i style="width:'+clip.score+'%"></i></div>':"")
       +'<div class="clip-actions">'
@@ -1173,7 +1189,7 @@ $("manualAdd").addEventListener("click",function(){
   state.clips.push({start:s,end:e,score:null});
   state.clips.sort(function(a,b){return a.start-b.start});
   state.activeClip=state.clips.findIndex(function(c){return c.start===s&&c.end===e});
-  renderClips();setStatus("Manual clip add ho gaya: "+fmt(s)+" → "+fmt(e),"ok");
+  renderClips();setStatus("Manual clip add ho gaya: "+fmt(s)+" → "+fmt(e)+" — neeche dikh raha hai","ok");showClipsArea();
 });
 
 /* ---------- export ---------- */
