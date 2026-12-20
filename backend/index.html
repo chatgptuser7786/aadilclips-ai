@@ -876,6 +876,8 @@ function loadFile(file){
   state.file=file;state.objectUrl=URL.createObjectURL(file);state.clips=[];state.energy=null;state.activeClip=-1;state.duration=0;state.audioDuration=0;state.analysisPromise=null;state.analysisFile=null;state.durationProbe=null;state._exportRetry=false;video.muted=true;
   $("clipsArea").hidden=true;$("clipsArea").style.display="none";
   video.preload="auto";video.src=state.objectUrl;video.load();
+  /* muted play kick: browser ko frame decode karne par majboor karo, warna preview black rehta hai */
+  try{var kp=video.play();if(kp&&kp.then)kp.then(function(){if(state.file===file&&video.muted&&!state.exporting){video.pause();if(video.currentTime<0.05&&state.duration>0.2){try{video.currentTime=0.1}catch(e){}}}}).catch(function(){})}catch(e){}
   clearTimeout(state._loadTimer);
   state._loadTimer=setTimeout(function(){
     if(state.file===file&&!state.duration){
@@ -1189,7 +1191,8 @@ $("manualAdd").addEventListener("click",function(){
 function exportSize(){if(state.aspect==="1:1")return{w:1080,h:1080};if(state.aspect==="16:9")return{w:1920,h:1080};return{w:1080,h:1920}}
 function exportBitrate(size){return size.w*size.h>=1920*1080?16000000:10000000}
 function pickMime(){
-  var types=["video/mp4;codecs=avc1.640028,mp4a.40.2","video/mp4","video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"];
+  /* generic "video/mp4" sabse last: kuch Chromium usme VP9 daal dete hain jo phone/Reels par nahi chalta; explicit H.264 mile to wahi best hai */
+  var types=["video/mp4;codecs=avc1.64002a,mp4a.40.2","video/mp4;codecs=avc1.640028,mp4a.40.2","video/mp4;codecs=avc1,mp4a.40.2","video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm","video/mp4"];
   if(!window.MediaRecorder)return null;
   for(var i=0;i<types.length;i++){if(MediaRecorder.isTypeSupported(types[i]))return types[i]}
   return "";
@@ -1231,15 +1234,45 @@ function drawFrame(ctx,W,H){
     });
   }
 }
+function codecSupported(){try{return !state.file||!state.file.type||video.canPlayType(state.file.type)!==""}catch(e){return true}}
+function ensureVideoFrame(){
+  return new Promise(function(resolve){
+    if(video.videoWidth&&video.readyState>=2){resolve(true);return}
+    if(!codecSupported()){resolve(false);return}
+    var done=false,tries=0,iv=null;
+    function cleanup(){["loadeddata","canplay","seeked","playing"].forEach(function(ev){video.removeEventListener(ev,check)});video.removeEventListener("error",onErr);if(iv)clearInterval(iv)}
+    function finish(ok){if(done)return;done=true;cleanup();resolve(ok)}
+    function check(){if(video.videoWidth&&video.readyState>=2)finish(true)}
+    function onErr(){if(!codecSupported())finish(false)}
+    ["loadeddata","canplay","seeked","playing"].forEach(function(ev){video.addEventListener(ev,check)});
+    video.addEventListener("error",onErr);
+    function kick(){try{video.muted=true;var pp=video.play();if(pp&&pp.catch)pp.catch(function(){})}catch(e){}}
+    kick();
+    iv=setInterval(function(){
+      check();if(done)return;
+      tries++;
+      if(tries===12){try{video.load()}catch(e){}kick()}
+      else if(tries%8===0)kick();
+      if(tries>=40)finish(!!video.videoWidth);
+    },250);
+  });
+}
 function exportClip(i,btn){
   var clip=state.clips[i];if(!clip||state.exporting)return Promise.resolve(false);
   var mime=pickMime();
   if(mime===null){setStatus("Is browser me video export support nahi hai — Chrome/Edge try karo.","err");toast("Export support nahi hai — Chrome try karo");return Promise.resolve(false)}
-  if(!video.videoWidth){
-    if(!state._exportRetry){state._exportRetry=true;setStatus("Frame load kar rahe hain — export apne aap dobara try hoga…");try{video.muted=true;video.load();var pp=video.play();if(pp&&pp.catch)pp.catch(function(){})}catch(e){}
-      return new Promise(function(res){setTimeout(function(){state._exportRetry=false;if(video.videoWidth){video.pause();res(exportClip(i,btn))}else{setStatus("Video ka frame browser me load nahi hua — play dabakar preview chalao, fir export dabao. Na chale to dusri MP4 (H.264) try karo.","err");res(false)}},3500)});
-    }
-    setStatus("Video abhi ready nahi hai — play dabakar ek frame load karo, fir export dabao.","err");return Promise.resolve(false)}
+  if(!video.videoWidth||video.readyState<2){
+    if(state._ensuringFrame)return Promise.resolve(false);
+    state._ensuringFrame=true;
+    setStatus("Video ka frame load kar rahe hain — export apne aap shuru ho jayega…");
+    return ensureVideoFrame().then(function(ok){
+      state._ensuringFrame=false;
+      if(ok){try{video.pause()}catch(e){}return exportClip(i,btn)}
+      if(!codecSupported())setStatus("Is browser me is video ka codec support nahi hai, isliye frame load nahi ho raha. Site ko Chrome me kholo, ya dusri MP4 (H.264) file try karo.","err");
+      else setStatus("Video ka frame load nahi hua — codec support nahi ho sakta, ya file bahut badi/corrupt hai. Chrome me kholo ya dusri MP4 (H.264) try karo.","err");
+      return false;
+    });
+  }
   state.exporting=true;state.activeClip=i;renderClips();
   var size=exportSize(),canvas=document.createElement("canvas");
   canvas.width=size.w;canvas.height=size.h;
@@ -1303,20 +1336,33 @@ function exportClip(i,btn){
     };
     function startRecording(){
       if(done)return;
-      try{rec.start(250)}catch(e){fail("Recorder start nahi hua.");return}
       state.playUntil=null;
+      /* unmute zaroori hai: muted element ka audio MediaElementSource me silent record hota hai */
+      video.muted=false;
+      if(state.audioCtx&&state.audioCtx.state==="suspended")state.audioCtx.resume();
+      var recStarted=false;
+      function beginRec(){
+        if(recStarted||done)return;recStarted=true;
+        try{rec.start(250)}catch(e){fail("Recorder start nahi hua.");return}
+        lastTime=video.currentTime;lastAdvance=Date.now();
+        startTimers();
+      }
+      video.addEventListener("playing",beginRec,{once:true});
+      setTimeout(beginRec,1500);
+      if(!video.paused)setTimeout(beginRec,300);
       var playPromise;
       try{playPromise=video.play()}catch(e){playPromise=null}
       if(playPromise&&playPromise.catch){
         playPromise.catch(function(){
           if(state.audioCtx&&state.audioCtx.state==="suspended")state.audioCtx.resume();
           video.play().catch(function(){
-            video.muted=true;
+            video.muted=true;audioOk=false;
             video.play().catch(function(){fail("Video play nahi ho rahi, isliye record ruk gaya.")});
           });
         });
       }
-      lastTime=video.currentTime;lastAdvance=Date.now();
+    }
+    function startTimers(){
       loopTimer=setInterval(function(){
         if(done)return;
         drawFrame(ctx,size.w,size.h);
